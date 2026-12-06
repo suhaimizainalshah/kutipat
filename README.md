@@ -88,7 +88,8 @@
 - **Store listing:** `store/`.
 
 ## Licence
-This repository does not yet include a licence file, so by default all rights are reserved. To let others reuse the code, add a `LICENSE` file (for example the MIT licence).
+
+MIT — see [LICENSE](LICENSE).
 
 ## Selector finder (like SelectorsHub)
 Pick any element to get six selectors, each with how many elements it matches: a unique CSS selector, a CSS selector for all similar items, a relative XPath, an XPath by its text, an absolute XPath and a JS path. Copy any of them, or test your own CSS or XPath: matches are outlined in orange.
