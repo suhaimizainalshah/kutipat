@@ -1,8 +1,9 @@
 /* Kutipat: the selector finder (like SelectorsHub), sitemaps (like Web Scraper) and saving a page’s resources.
-   Uses panel.js’s tab(), setMsg(), prog(), save() and csvCell(). Pages are read only after you allow each site. */
+   Uses panel.js’s tab(), setMsg(), prog(), save(), saveData() and the shared rules.js. Pages are read only after you allow each site. */
 (() => { // its own scope, so names here never clash with panel.js
-const tool = async (name, ...args) => { const t = await tab(); await chrome.scripting.executeScript({ target: { tabId: t.id }, files: ["tools.js"] });
+const tool = async (name, ...args) => { const t = await tab(); await chrome.scripting.executeScript({ target: { tabId: t.id }, files: ["rules.js", "tools.js"] });
   const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: (n, a) => Promise.resolve(window.__kutipatTools[n](...a)), args: [name, args] }); return result; };
+const { sheetCell, newGroup, flatten } = KutipatRules;
 const rlog = (...a) => window.kutipatLog?.(...a), red = v => window.kutipatRedact ? window.kutipatRedact(v) : v;
 const escH = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const ensureSite = async () => { const t = await tab(), o = new URL(t.url).origin + "/*"; if (await chrome.permissions.contains({ origins: [o] })) return true; return chrome.permissions.request({ origins: [o] }); };
@@ -25,7 +26,7 @@ $("#selClear").onclick = () => tool("clear").catch(() => {});
 
 /* ---------- 2. sitemaps ---------- */
 const TYPES = [["element", "Element (one row each)"], ["text", "Text"], ["link", "Link"], ["image", "Image"], ["attribute", "Attribute"], ["html", "HTML"], ["table", "Table"], ["pagination", "Pagination (next pages)"]];
-let MAP = { name: "", start: "", sels: [] }, RESULT = [], stopping = false;
+let MAP = { name: "", start: "", sels: [] }, RESULT = [], RUN = null, stopping = false;
 const sid = () => "s" + Math.random().toString(36).slice(2, 7);
 function drawSels() {
   const box = $("#mapSels"); if (!MAP.sels.length) { box.innerHTML = `<p class="hint">No selectors yet. Add one, then Pick it on the page.</p>`; return; }
@@ -57,55 +58,74 @@ function starts(text) { const out = []; for (const line of text.split(/\n+/).map
     if (!m) { out.push(line); continue; } const [a, b, step] = [+m[1], +m[2], +(m[3] || 1)], pad = m[1].length > 1 && m[1].startsWith("0") ? m[1].length : 0;
     for (let n = a; n <= b && out.length < 1000; n += step) out.push(line.replace(m[0], pad ? String(n).padStart(pad, "0") : String(n))); }
   return out.filter(u => { try { return /^https?:/.test(new URL(u).protocol); } catch { return false; } }); }
-const sels = () => MAP.sels.filter(s => s.css && s.css.trim()).map(s => ({ ...s, name: s.name || s.id }));
-function table(rows, el) { const cols = [...new Set(rows.flatMap(r => Object.keys(r)))]; el.innerHTML = rows.length ? `<table><thead><tr>${cols.map(c => `<th>${escH(c)}</th>`).join("")}</tr></thead><tbody>${rows.slice(0, 12).map(r => `<tr>${cols.map(c => `<td title="${escH(r[c])}">${escH(r[c] ?? "")}</td>`).join("")}</tr>`).join("")}</tbody></table>${rows.length > 12 ? `<p class="hint">Showing 12 of ${rows.length} rows.</p>` : ""}` : ""; return cols; }
+const sels = () => MAP.sels.filter(s => s.css && s.css.trim()).map((s, i, l) => ({ ...s, name: uniqueNames(l.map(x => x.name || x.id))[i] }));
+function table(rows, el, cols = [...new Set(rows.flatMap(r => Object.keys(r)))]) { el.innerHTML = rows.length ? `<table><thead><tr>${cols.map(c => `<th>${escH(c)}</th>`).join("")}</tr></thead><tbody>${rows.slice(0, 12).map(r => `<tr>${cols.map(c => `<td title="${escH(r[c])}">${escH(r[c] ?? "")}</td>`).join("")}</tr>`).join("")}</tbody></table>${rows.length > 12 ? `<p class="hint">Showing 12 of ${rows.length} rows.</p>` : ""}` : ""; return cols; }
 $("#mapPreview").onclick = () => guard($("#mapMsg"), async () => { if (!sels().length) return setMsg($("#mapMsg"), "Add a selector with a CSS or XPath first.", "warn");
   const r = await tool("runSitemap", sels(), "_root"), rows = r.rows.map(x => x.fields); table(rows, $("#mapPrev"));
   const f = r.rows.reduce((a, x) => a + x.follow.length, 0); setMsg($("#mapMsg"), rows.length ? `This page gives ${rows.length} row${rows.length > 1 ? "s" : ""}${f ? `, and ${f} link${f > 1 ? "s" : ""} to follow` : ""}${r.next.length ? `, plus ${r.next.length} next page${r.next.length > 1 ? "s" : ""}` : ""}.` : "No rows on this page. Test each selector to check it matches.", rows.length ? "ok" : "warn"); });
 
 /* the crawl: a background tab visits each page in turn, politely, and only on sites you allowed */
-async function robotsFor(origin) { try { const t = await (await fetch(origin + "/robots.txt", { credentials: "omit" })).text(); const dis = []; let on = false;
-    for (const l of t.split(/\r?\n/)) { const [k, ...v] = l.split(":"), val = v.join(":").trim(); if (/^user-agent$/i.test(k.trim())) on = val === "*"; else if (on && /^disallow$/i.test(k.trim()) && val) dis.push(val); }
-    return u => { const p = new URL(u).pathname; return !dis.some(d => p.startsWith(d.replace(/\*.*$/, ""))); }; } catch { return () => true; } }
-// load a page and wait until it has finished, by checking the tab's status (events can be missed in background tabs)
-async function loadPage(id, url) { await chrome.tabs.update(id, { url }); const until = Date.now() + 30000; await new Promise(r => setTimeout(r, 250));
-  while (Date.now() < until) { const t = await chrome.tabs.get(id).catch(() => null); if (!t) throw new Error("the collecting tab was closed"); if (t.status === "complete" && t.url && t.url !== "about:blank") return; if (t.status === "unloaded") await chrome.tabs.reload(id).catch(() => {}); await new Promise(r => setTimeout(r, 250)); } }
+/* Loads a page and waits until it has finished, by checking the tab's status (events can be missed in background tabs). A page
+   that doesn't finish is an error, never an excuse to read whatever the tab was showing before. */
+const PAGE_WAIT = 30000, nap = ms => new Promise(r => setTimeout(r, ms));
+async function loadPage(id, url) { const asked = Date.now(); await chrome.tabs.update(id, { url }); await nap(250);
+  while (Date.now() - asked < PAGE_WAIT) { const t = await chrome.tabs.get(id).catch(() => null); if (!t) throw Object.assign(new Error("the collecting tab was closed"), { fatal: true }); if (t.status === "complete" && !t.pendingUrl && t.url && t.url !== "about:blank") return { asked, url: t.url }; if (t.status === "unloaded") await chrome.tabs.reload(id).catch(() => {}); await nap(250); }
+  throw new Error(`the page didn’t finish loading in ${PAGE_WAIT / 1000} seconds`); }
 $("#mapRun").onclick = async () => {
   const S = sels(), list = starts($("#mapStart").value), msg = $("#mapMsg"); if (!S.length) return setMsg(msg, "Add at least one selector first.", "warn"); if (!list.length) return setMsg(msg, "Add a start page (a full web address).", "warn");
   const origins = [...new Set(list.map(u => new URL(u).origin + "/*"))]; if (!(await chrome.permissions.request({ origins }))) return setMsg(msg, "Kutipat needs permission to read these sites to collect from them.", "warn");
   const max = Math.min(500, Math.max(1, +$("#mapMax").value || 25)), delay = Math.max(1, +$("#mapDelay").value || 2) * 1000, same = $("#mapSame").checked, home = new Set(list.map(u => new URL(u).origin));
-  const robots = {}; if ($("#mapRobots").checked) for (const o of home) robots[o] = await robotsFor(o);
-  const queue = list.map(url => ({ url, parent: "_root", base: {} })), seen = new Set(), childOf = id => S.some(s => s.parent === id);
-  RESULT = []; stopping = false; $("#mapRun").disabled = true; $("#mapStop").disabled = false; prog("#mapProg", 0); let pages = 0, skipped = 0;
+  const follow = $("#mapRobots").checked, robots = {}, childOf = id => S.some(s => s.parent === id), root = newGroup(), read = new Map(), queue = [], problems = [], visited = [];
+  // Each page is read once. Every row that links to it shares what was found, or the reason nothing was.
+  const want = (url, parent, group) => { const key = parent + " " + url; if ((group.asked ||= new Set()).has(key)) return; group.asked.add(key); const job = read.get(key);
+    if (!job) { const j = { url, parent, groups: [group] }; read.set(key, j); queue.push(j); } else { job.groups.push(group); if (job.part) { group.parts.push(job.part); job.part.next.forEach(u => want(u, parent, group)); } else if (job.why) group.why ||= job.why; } };
+  const miss = (job, why) => { job.why = why; job.groups.forEach(g => { g.why ||= why; }); problems.push({ page: job.url, why }); };
+  const refuse = async url => { const o = new URL(url).origin; // why this address must not be read, or ""
+    if (same && !home.has(o)) return "Not read: on another site"; if (!(await chrome.permissions.contains({ origins: [o + "/*"] }))) return "Not read: Kutipat has no permission for that site";
+    if (!follow) return ""; robots[o] ||= await robotsFor(o); const r = robots[o].check(url); return r.ok ? "" : r.unread ? `Not read: robots.txt ${robots[o].state}` : "Not read: robots.txt asks tools not to visit"; };
+  const draw = () => { RESULT = flatten(root); const { cols, rows } = mapTable(); table(rows.map(r => Object.fromEntries(cols.map((c, i) => [c, r[i]]))), $("#mapPrev"), cols); };
+  list.forEach(url => want(url, "_root", root)); RESULT = []; RUN = { started: new Date().toISOString(), files: [] }; stopping = false; $("#mapRun").disabled = true; $("#mapStop").disabled = false; prog("#mapProg", 0); let pages = 0, ended = "";
   // collect in a separate window, as Web Scraper does: Chrome may hold back loading tabs that are never shown
-  const win = await chrome.windows.create({ url: queue[0].url, type: "popup", focused: false, width: 1000, height: 760 }), crawlTab = win.tabs[0];
+  const win = await chrome.windows.create({ url: "about:blank", type: "popup", focused: false, width: 1000, height: 760 }), crawlTab = win.tabs[0];
   chrome.tabs.update(crawlTab.id, { autoDiscardable: false }).catch(() => {});
   try {
     while (queue.length && pages < max && !stopping) {
-      const job = queue.shift(), key = job.parent + " " + job.url; if (seen.has(key)) continue; seen.add(key); const o = new URL(job.url).origin;
-      if ((same && !home.has(o)) || !(await chrome.permissions.contains({ origins: [o + "/*"] }))) { skipped++; continue; } // other sites aren't visited
-      if (robots[o] && !robots[o](job.url)) { skipped++; continue; }
-      setMsg(msg, `Page ${pages + 1}: ${job.url}`); await loadPage(crawlTab.id, job.url); await new Promise(r => setTimeout(r, 700));
-      await chrome.scripting.executeScript({ target: { tabId: crawlTab.id }, files: ["tools.js"] });
-      const [{ result: r }] = await chrome.scripting.executeScript({ target: { tabId: crawlTab.id }, func: (s, p) => window.__kutipatTools.runSitemap(s, p), args: [S, job.parent] }); pages++;
-      for (const row of r.rows) { const fields = { ...job.base, ...row.fields }, go = row.follow.filter(f => childOf(f.sel));
-        if (go.length) go.forEach(f => queue.push({ url: f.url, parent: f.sel, base: fields })); else RESULT.push({ ...fields, "Page": r.url }); }
-      r.next.forEach(url => queue.push({ url, parent: job.parent, base: job.base }));
-      prog("#mapProg", pages / Math.min(max, pages + queue.length)); table(RESULT, $("#mapPrev"));
-      if (queue.length && !stopping) await new Promise(r => setTimeout(r, delay)); // a polite pause between pages
+      const job = queue.shift(), no = await refuse(job.url); if (no) { miss(job, no); continue; }
+      setMsg(msg, `Page ${++pages}: ${job.url}`);
+      try {
+        const { asked, url } = await loadPage(crawlTab.id, job.url), moved = url.split("#")[0] !== job.url.split("#")[0], bar = moved ? await refuse(url) : ""; if (bar) throw new Error(`it moved to ${url}. ${bar}`); await nap(700);
+        await chrome.scripting.executeScript({ target: { tabId: crawlTab.id }, files: ["rules.js", "tools.js"] });
+        const [{ result: r }] = await chrome.scripting.executeScript({ target: { tabId: crawlTab.id }, func: (s, p) => window.__kutipatTools.runSitemap(s, p), args: [S, job.parent] });
+        if (r.status >= 400) throw new Error(`the site answered ${r.status}`); if (r.opened < asked - 1000 && visited.at(-1)?.read.split("#")[0] !== job.url.split("#")[0]) throw new Error("the tab still showed an earlier page");
+        const at = new Date().toISOString(); visited.push({ asked: job.url, read: r.url, at, rows: r.rows.length });
+        job.part = { page: r.url, at, next: r.next, rows: r.rows.map(row => ({ fields: row.fields, links: row.follow.filter(f => childOf(f.sel)).map(f => { const g = newGroup(); want(f.url, f.sel, g); return g; }) })) };
+        for (const g of job.groups) { g.parts.push(job.part); r.next.forEach(u => want(u, job.parent, g)); }
+      } catch (e) { miss(job, "Not read: " + (/error page|Cannot access/i.test(e.message) ? "the page couldn’t be opened" : e.message)); if (e.fatal) throw e; }
+      prog("#mapProg", pages / Math.min(max, pages + queue.length)); draw();
+      if (queue.length && pages < max && !stopping) await nap(delay); // a polite pause between pages
     }
-  } catch (e) { setMsg(msg, "Collecting stopped: " + e.message, "warn"); }
-  chrome.windows.remove(win.id).catch(() => {}); rlog("Collected with a sitemap", list.join(" "), { sitemap: MAP.name, rows: RESULT.length, pages, skipped, waitSeconds: delay / 1000, maxPages: max, sameSite: same, robotsTxt: $("#mapRobots").checked });
+  } catch (e) { ended = e.message; }
+  const unread = queue.length; queue.splice(0).forEach(j => miss(j, ended ? "Not read: " + ended : stopping ? "Not read: you stopped" : "Not read: page limit reached"));
+  chrome.windows.remove(win.id).catch(() => {}); draw(); const part = RESULT.filter(r => r.status !== "Complete").length, failed = problems.length - unread;
+  Object.assign(RUN, { finished: new Date().toISOString(), startPages: list, selectors: S.map(({ id, name, type, parent, css, multiple, follow: f, attr }) => ({ id, name, type, parent, css, multiple: !!multiple, follow: !!f, attr })), settings: { waitSeconds: delay / 1000, mostPages: max, sameSite: same, followRobotsTxt: follow }, robotsTxt: Object.fromEntries(Object.entries(robots).map(([o, r]) => [o, { state: r.state, text: r.text }])), pages: visited, problems, rowLimitReached: !!RESULT.cut });
+  rlog("Collected with a sitemap", list.join(" "), { sitemap: MAP.name, rows: RESULT.length, pages, skipped: problems.length, waitSeconds: delay / 1000, maxPages: max, sameSite: same, robotsTxt: follow });
   $("#mapRun").disabled = false; $("#mapStop").disabled = true; prog("#mapProg");
-  const personal = RESULT.some(r => Object.values(r).some(v => /[\w.+-]+@[\w-]+\.[\w.]+|\+?\d[\d\s()-]{8,}\d/.test(String(v))));
-  $("#mapExport").hidden = !RESULT.length; table(RESULT, $("#mapPrev"));
-  setMsg(msg, `Collected ${RESULT.length} row${RESULT.length === 1 ? "" : "s"} from ${pages} page${pages === 1 ? "" : "s"}${skipped ? ` (${skipped} skipped: other sites or robots.txt)` : ""}${stopping ? ". Stopped early." : "."}${personal ? " These rows look like they include personal data (emails or phone numbers): under GDPR and PDPA you need a lawful reason to keep them." : ""}`, personal ? "warn" : "ok");
+  const personal = RESULT.some(r => Object.values(r.fields).some(v => /[\w.+-]+@[\w-]+\.[\w.]+|\+?\d[\d\s()-]{8,}\d/.test(String(v))));
+  $("#mapExport").hidden = !RESULT.length;
+  setMsg(msg, `Collected ${RESULT.length} row${RESULT.length === 1 ? "" : "s"} from ${visited.length} page${visited.length === 1 ? "" : "s"}.${part ? ` ${part} row${part === 1 ? " is" : "s are"} missing details: see Row status.` : ""}${failed ? ` ${failed} page${failed === 1 ? "" : "s"} couldn’t be read. First: ${problems[0].page} (${problems[0].why.replace("Not read: ", "")}).` : ""}${unread ? ` ${unread} page${unread === 1 ? " was" : "s were"} left ${ended ? "because " + ended : stopping ? "because you stopped" : "at the page limit"}.` : ""}${RESULT.cut ? " The row limit of 200,000 was reached, so later rows are missing." : ""}${personal ? " These rows look like they include personal data (emails or phone numbers): under GDPR and PDPA you need a lawful reason to keep them." : ""}`, personal || part || failed || unread || RESULT.cut ? "warn" : "ok");
 };
 $("#mapStop").onclick = () => { stopping = true; setMsg($("#mapMsg"), "Stopping after this page…", "warn"); };
-const mapCols = () => [...new Set(RESULT.flatMap(r => Object.keys(r)))], mapFile = ext => `${(MAP.name || "sitemap").replace(/[^\w-]+/g, "-")}-${new Date().toISOString().slice(0, 10)}.${ext}`;
-$("#mapCsv").onclick = () => { const c = mapCols(); save(new Blob(["\ufeff" + [c.map(csvCell), ...RESULT.map(r => c.map(k => csvCell(red(r[k]))))].map(r => r.join(",")).join("\r\n")], { type: "text/csv" }), mapFile("csv")); };
-$("#mapJson").onclick = () => save(new Blob([JSON.stringify(RESULT.map(r => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, red(v)]))), null, 2)], { type: "application/json" }), mapFile("json"));
-$("#mapXlsx").onclick = () => { const c = mapCols(), num = v => typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v.trim()) ? +v : v; save(XlsxLite.build(c, RESULT.map(r => c.map(k => { const v = num(red(r[k] ?? "")); return typeof v === "string" && /^[=+\-@]/.test(v) ? "'" + v : v; }))), mapFile("xlsx")); };
+const mapFile = ext => `${(MAP.name || "sitemap").replace(/[^\w-]+/g, "-")}-${new Date().toISOString().slice(0, 10)}.${ext}`;
+// The collected rows as a table: your columns, then the page, then the status when a row is incomplete, then the source trail if chosen.
+function mapTable() {
+  const own = [...new Set(RESULT.flatMap(r => Object.keys(r.fields)))], trail = $("#mapTrail").checked, rule = MAP.sels.filter(s => s.css).map(s => `${s.name || s.id}: ${s.css}`).join("; "), extra = [["Page", r => r.src.page]];
+  if (trail || RESULT.some(r => r.status !== "Complete")) extra.push(["Row status", r => r.status]); if (trail) extra.push(["Read at (UTC)", r => r.src.at], ["Selectors", () => rule], ["Kutipat version", () => VERSION]);
+  return { cols: [...own, ...uniqueNames(extra.map(x => x[0]), own)], rows: RESULT.map(r => [...own.map(k => red(r.fields[k] ?? "")), ...extra.map(x => x[1](r))]) };
+}
+$("#mapCsv").onclick = () => { const { cols, rows } = mapTable(); return saveData(new Blob([csvText(cols, rows)], { type: "text/csv" }), mapFile("csv"), rows.length, RUN.files); };
+$("#mapJson").onclick = () => { const { cols, rows } = mapTable(); return saveData(new Blob([objects(cols, rows)], { type: "application/json" }), mapFile("json"), rows.length, RUN.files); };
+$("#mapXlsx").onclick = () => { const { cols, rows } = mapTable(); return saveData(XlsxLite.build(cols, rows.map(r => r.map(sheetCell))), mapFile("xlsx"), rows.length, RUN.files); };
+$("#mapRunFile").onclick = () => RUN.files.length ? save(new Blob([JSON.stringify({ tool: "Kutipat", version: VERSION, browser: navigator.userAgent, sitemap: MAP.name, ...RUN }, null, 2)], { type: "application/json" }), mapFile("run.json")) : setMsg($("#mapMsg"), "Export the rows first, then the run file can carry their fingerprint.", "warn");
 // sitemaps in Web Scraper’s format, so they move between the two extensions
 const WS = { element: "SelectorElement", text: "SelectorText", link: "SelectorLink", image: "SelectorImage", attribute: "SelectorElementAttribute", html: "SelectorHTML", table: "SelectorTable", pagination: "SelectorPagination" };
 $("#mapSave").onclick = () => save(new Blob([JSON.stringify({ _id: MAP.name || "sitemap", startUrl: starts(MAP.start || ""), selectors: MAP.sels.map(s => ({ id: s.name || s.id, _kid: s.id, type: WS[s.type], parentSelectors: [s.parent === "_root" ? "_root" : (MAP.sels.find(x => x.id === s.parent)?.name || s.parent)], selector: s.css, multiple: !!s.multiple, ...(s.type === "attribute" ? { extractAttribute: s.attr } : {}), ...(s.type === "link" ? { follow: !!s.follow } : {}) })) }, null, 2)], { type: "application/json" }), `${(MAP.name || "sitemap").replace(/[^\w-]+/g, "-")}.sitemap.json`);
@@ -157,7 +177,6 @@ $("#resZip").onclick = async () => {
    One button finds every table and list, the links, images and text, and the page's files. A second click downloads, because
    Chrome only lets Kutipat ask for the other sites' files straight after a click, and it can only know which sites once it has looked. */
 let ALL = null;
-const cellOf = v => { const t = String(v ?? "").trim(); if (/^-?\d{1,15}(\.\d+)?$/.test(t)) return Number(t); return /^[=+\-@]/.test(t) ? "'" + t : t; };
 $("#allScan").onclick = () => guard($("#allMsg"), async () => {
   const msg = $("#allMsg"); $("#allZip").hidden = true; $("#allList").textContent = ""; ALL = null;
   setMsg(msg, "Looking at the page…"); prog("#allProg", null);
@@ -190,7 +209,7 @@ $("#allZip").onclick = async () => {
   try {
     const entries = [], { tables, page } = ALL;
     if (tables.length) {
-      const sheets = tables.map((t, k) => ({ name: `${t.kind === "table" ? "Table" : "List"} ${k + 1}`, headers: t.cols.map(c => c.name), rows: t.rows.map(r => t.cols.map(c => cellOf(r[c.key]))) }));
+      const sheets = tables.map((t, k) => ({ name: `${t.kind === "table" ? "Table" : "List"} ${k + 1}`, headers: uniqueNames(t.cols.map(c => c.name)), rows: t.rows.map(r => t.cols.map(c => sheetCell(r[c.key]))) }));
       entries.push(["data.xlsx", new Uint8Array(await XlsxLite.buildMany(sheets).arrayBuffer())]);
       sheets.forEach((sh, k) => entries.push([`tables/${String(k + 1).padStart(2, "0")}-${sh.name.toLowerCase().replace(/\s+/g, "-")}.csv`, csvOf([sh.headers, ...sh.rows])]));
     }
