@@ -73,8 +73,8 @@ function evalCtx(ctx, parentId, sels) {
   const kids = sels.filter(s => (s.parent || "_root") === parentId && s.type !== "pagination"), base = {}, follow = [], groups = [];
   for (const s of kids) { const found = all(s.css, ctx) || [], list = s.multiple ? found : found.slice(0, 1);
     if (s.type === "element") { groups.push(list.map(el => evalCtx(el, s.id, sels)).flat()); continue; }
-    if (s.type === "table") { const t = list[0]; if (!t) continue; const rows = [...t.querySelectorAll("tr")], head = [...(rows.find(r => r.querySelector("th")) || rows[0] || { children: [] }).children].map((c, i) => txt(c) || `Column ${i + 1}`);
-      groups.push(rows.filter(r => !r.querySelector("th")).map(r => ({ fields: Object.fromEntries([...r.children].map((c, i) => [`${s.name}: ${head[i] || "Column " + (i + 1)}`, txt(c)])), follow: [] }))); continue; }
+    if (s.type === "table") { const t = list[0]; if (!t) continue; const { grid, names, rows } = KutipatRules.tableData(t, txt);
+      groups.push(rows.map(r => ({ fields: Object.fromEntries(names.map((n, i) => [`${s.name}: ${n}`, grid.get(r)[i] ? txt(grid.get(r)[i]) : ""])), follow: [] }))); continue; }
     const vals = list.map(e => value(s, e));
     if (s.type === "link") { base[s.name] = vals.map(v => v.text).join(" | "); base[s.name + " (link)"] = vals.map(v => v.url).join(" | "); if (s.follow) vals.forEach(v => v.url && follow.push({ sel: s.id, url: v.url })); }
     else base[s.name] = vals.join(" | ");
@@ -86,7 +86,7 @@ function evalCtx(ctx, parentId, sels) {
 function runSitemap(sels, parentId = "_root") {
   const rows = evalCtx(document, parentId, sels).filter(r => Object.values(r.fields).some(v => v !== "") || r.follow.length);
   const next = sels.filter(s => s.type === "pagination" && (s.parent || "_root") === parentId).flatMap(s => (all(s.css) || []).map(e => abs(e.getAttribute("href") || ""))).filter(Boolean);
-  return { rows, next: [...new Set(next)], url: location.href, title: document.title };
+  return { rows, next: [...new Set(next)], url: location.href, title: document.title, status: performance.getEntriesByType("navigation")[0]?.responseStatus || 0, opened: performance.timeOrigin };
 }
 
 /* ---------- the page’s resources ---------- */

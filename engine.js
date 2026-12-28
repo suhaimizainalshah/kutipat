@@ -16,7 +16,7 @@
   function detect() {
     const out = [], all = document.body.querySelectorAll("*"); let n = 0;
     for (const t of document.querySelectorAll("table")) {
-      const rows = [...t.querySelectorAll(":scope > tbody > tr, :scope > tr")].filter(r => r.cells.length >= 2 && visible(r));
+      const grid = KutipatRules.tableGrid(t), rows = [...t.querySelectorAll(":scope > tbody > tr, :scope > tr")].filter(r => new Set(grid.get(r)).size >= 2 && visible(r));
       if (rows.length >= 2) out.push({ kind: "table", container: t, items: rows, score: rows.length * Math.min(area(t), 4e5) * 1.3 });
     }
     for (const el of all) {
@@ -55,10 +55,10 @@
   function extract(i) {
     const c = typeof i === "number" ? cands[i] : i; if (!c) return null; current = c;
     if (c.kind === "table") {
-      const t = c.container, head = [...(t.tHead?.rows[0]?.cells || t.querySelector("tr th") ? (t.tHead?.rows[0] || t.querySelector("tr")).cells : [])].map(th => txt(th));
-      const rows = c.items.filter(r => ![...r.cells].every(x => x.tagName === "TH")), width = Math.max(...rows.map(r => r.cells.length));
-      const cols = []; for (let k = 0; k < width; k++) { cols.push({ key: "c" + k, name: head[k] || `Column ${k + 1}` }); if (rows.some(r => r.cells[k]?.querySelector("a[href]"))) cols.push({ key: "c" + k + "@href", name: (head[k] || `Column ${k + 1}`) + " link" }); }
-      const data = rows.map(r => { const o = {}; for (let k = 0; k < width; k++) { const cell = r.cells[k]; o["c" + k] = cell ? txt(cell) : ""; const a = cell?.querySelector("a[href]"); if (a) o["c" + k + "@href"] = abs(a.getAttribute("href")); } return o; });
+      const t = c.container, { grid, names, rows: body } = KutipatRules.tableData(t, txt), items = new Set(c.items), rows = body.filter(r => items.has(r));
+      const cell = (r, k) => grid.get(r)[k], link = (r, k) => cell(r, k)?.querySelector("a[href]"), cols = [];
+      names.forEach((name, k) => { cols.push({ key: "c" + k, name }); if (rows.some(r => link(r, k))) cols.push({ key: "c" + k + "@href", name: name + " link" }); });
+      const data = rows.map(r => { const o = {}; names.forEach((_, k) => { o["c" + k] = cell(r, k) ? txt(cell(r, k)) : ""; if (link(r, k)) o["c" + k + "@href"] = abs(link(r, k).getAttribute("href")); }); return o; });
       return { cols, rows: data, key: { kind: "table", container: cssPath(t) } };
     }
     const per = c.items.map(fieldsOf), count = new Map(), first = new Map(), hint = new Map();
@@ -78,7 +78,7 @@
   // Find the same data again on another page or after more content loads
   function relocate(key) {
     if (!key) return null; const ctr = document.querySelector(key.container);
-    if (key.kind === "table" && ctr) return extract({ kind: "table", container: ctr, items: [...ctr.querySelectorAll(":scope > tbody > tr, :scope > tr")].filter(r => r.cells.length >= 2) });
+    if (key.kind === "table" && ctr) return extract({ kind: "table", container: ctr, items: [...ctr.querySelectorAll(":scope > tbody > tr, :scope > tr")] });
     if (ctr) { const items = [...ctr.children].filter(c => sig(c) === key.itemSig && visible(c)); if (items.length) return extract({ kind: "list", container: ctr, items }); }
     for (const el of document.body.querySelectorAll("*")) { const items = [...el.children].filter(c => sig(c) === key.itemSig && visible(c)); if (items.length >= 2) return extract({ kind: "list", container: el, items }); }
     return null;
@@ -121,5 +121,6 @@
   /* ---------- Saving a page or lesson (academic testing) ----------
      Collects only what this frame has already loaded or references. It does not bypass logins, DRM, encryption or any
      other access control. */
-  window.__kutipat = { detect, extract, relocate, highlight, clear, pick, findNext, press, scrollMore, height: () => document.documentElement.scrollHeight, robots: () => location.origin + "/robots.txt", url: () => location.href };
+  const from = f => (...a) => { const d = f(...a); return d && { ...d, url: location.href }; }; // which page the rows were read from
+  window.__kutipat = { detect, extract: from(extract), relocate: from(relocate), highlight, clear, pick, findNext, press, scrollMore, height: () => document.documentElement.scrollHeight, robots: () => location.origin + "/robots.txt", url: () => location.href };
 })();

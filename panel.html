@@ -67,6 +67,9 @@
   <section class="card" id="sData" hidden aria-labelledby="h2">
     <h2 id="h2"><span class="num">2</span>Review<b class="pill" id="count">0 rows</b></h2>
     <div class="toggles"><label class="switch"><input type="checkbox" id="dedupe" checked><span></span>Remove duplicates</label><label class="switch"><input type="checkbox" id="clean"><span></span>Clean numbers</label></div>
+    <div id="cleanOpts" hidden><label class="switch"><input type="checkbox" id="keepRaw" checked><span></span>Keep the original beside each cleaned number</label>
+    <label class="fld">Decimal mark <select id="decimal"><option value="">Decide from each column</option><option value=".">Point: 1,234.56</option><option value=",">Comma: 1.234,56</option></select></label></div>
+    <p class="msg warn" id="cleanNote" hidden></p>
     <p class="msg warn" id="pii" hidden></p>
     <div class="tablewrap" tabindex="0" aria-label="Preview of the data"><table id="grid"></table></div>
     <p class="hint">Click a heading to rename it. Switch a column off to leave it out.</p>
@@ -90,6 +93,9 @@
       <button class="tile" id="json"><svg><use href="#i-json"/></svg><b>JSON</b><small>For code</small></button>
       <button class="tile" id="copy"><svg><use href="#i-copy"/></svg><b>Copy</b><small>Paste into Sheets</small></button>
     </div>
+    <label class="switch"><input type="checkbox" id="trail"><span></span>Add source columns: page, time, selector and status</label>
+    <button class="btn" id="runFile">Download the run file</button>
+    <p class="hint">The run file records the settings, the pages, robots.txt and a SHA-256 fingerprint of each file you exported.</p>
     <label class="switch"><input type="checkbox" id="remember" checked><span></span>Remember this setup for <b id="host">this site</b></label>
   </section>
 
@@ -115,7 +121,8 @@
     <div class="row"><button class="btn primary" id="mapRun">Collect</button><button class="btn" id="mapStop" disabled>Stop</button></div>
     <div class="prog" id="mapProg" hidden><span></span></div><p class="msg" id="mapMsg" role="status"></p>
     <div id="mapPrev" class="prev"></div>
-    <div class="row" id="mapExport" hidden><button class="btn" id="mapXlsx">Excel</button><button class="btn" id="mapCsv">CSV</button><button class="btn" id="mapJson">JSON</button></div>
+    <label class="switch"><input type="checkbox" id="mapTrail"><span></span>Add source columns: status, time and selectors</label>
+    <div class="row" id="mapExport" hidden><button class="btn" id="mapXlsx">Excel</button><button class="btn" id="mapCsv">CSV</button><button class="btn" id="mapJson">JSON</button><button class="btn" id="mapRunFile">Run file</button></div>
     <div class="row"><button class="btn" id="mapSave">Export sitemap</button><button class="btn" id="mapLoad">Import sitemap</button><input type="file" id="mapIn" accept=".json,.txt" hidden></div>
     <p class="hint">Sitemaps from the Web Scraper extension can be imported, and exported ones open there too.</p>
   </details>
@@ -133,6 +140,7 @@
 <p class="omni" style="padding:0 16px"><b>Address bar:</b> type <kbd>kutip</kbd> and press Enter to open Kutipat on the page you’re on.</p>
 <footer><svg><use href="#i-shield"/></svg><p>No analytics, no tracking: Kutipat never records which sites you visit. Only scrape data you’re allowed to use, and follow each site’s terms.</p></footer>
 <script src="xlsx-lite.js"></script>
+<script src="rules.js"></script>
 <script src="panel.js"></script>
 <script src="extra.js"></script>
 </body>

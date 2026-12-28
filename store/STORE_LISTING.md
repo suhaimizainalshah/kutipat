@@ -25,7 +25,7 @@ Private by design: no analytics, no tracking, no account. Kutipat never records 
 - **scripting:** injects Kutipat’s page engine into that tab to find and read the data.
 - **sidePanel:** shows Kutipat’s interface beside the page.
 - **storage:** saves each site’s scraping setup locally.
-- **Optional host access:** requested at run time for one site, only when the user follows Next onto new pages of that site, because activeTab access ends when a page navigates.
+- **Optional host access:** requested at run time, only for the sites needed, when the user follows Next onto new pages, collects with a sitemap or saves a page’s files, because activeTab access ends when a page navigates.
 
 ## Data use disclosures
 Kutipat does not collect or transmit user data. It does not sell data, use it for unrelated purposes, or use it for creditworthiness or lending.

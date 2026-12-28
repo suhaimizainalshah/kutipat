@@ -11,8 +11,8 @@
 | **Finding data** | Detects repeated records and real tables automatically, with **Try another** to step through candidates, or **Pick by clicking** one item |
 | **Columns** | Meaningful names, detected types (price, number, date, link, image, email), rename and leave out columns |
 | **More pages** | **Next button**, **Load more button** and **Infinite scroll**, found automatically or pointed to |
-| **Cleaning** | Remove duplicates, trim text, and turn prices such as “S$1,299.00” into numbers |
-| **Export** | Excel (`.xlsx`), CSV, JSON, or **Copy for Sheets** |
+| **Cleaning** | Remove duplicates, trim text, and turn prices such as “S$1,299.00” into numbers. Values that are not plainly numbers are left as they are |
+| **Export** | Excel (`.xlsx`), CSV, JSON, or **Copy for Sheets**, with optional source columns and a run file |
 | **Saved setups** | Remembers each site’s setup, on this device only |
 | **Responsible use** | Warns when data includes personal details, and shows a site’s robots.txt guidance before crawling it |
 
@@ -43,24 +43,26 @@
 - **One site at a time:** following Next onto new pages needs permission to read that one site, which Kutipat asks for only then. It never asks for access to every site.
 
 ## Cleaning and export
-- **Remove duplicates** and **Clean numbers** (prices and numbers become real numbers, with the separators used in the data understood).
+- **Remove duplicates** and **Clean numbers:** prices and numbers become real numbers. The decimal mark is decided from the whole column, or you can set it. A value that could mean two things, such as `1.234` on its own, is left as shown, and so are codes such as `00123`, ranges and `2M`. The panel says how many were left.
+- **Keep the original:** on by default. Each cleaned number has the original text beside it.
+- **Source trail:** **Add source columns** gives each row its page, time, selector and status. **Download the run file** saves the settings, pages, robots.txt result and a SHA-256 fingerprint of each file you exported.
 - **Excel (`.xlsx`):** a real Excel file with a bold heading row, frozen headings, filters, and numbers stored as numbers.
 - **CSV:** UTF-8 with a byte-order mark, so Excel opens accents and non-Latin text correctly.
 - **JSON:** an array of objects, using your column names.
 - **Copy for Sheets:** tab-separated, ready to paste into Google Sheets or Excel.
-- **Safe for spreadsheets:** values that start with `=`, `+`, `-` or `@` are prefixed with an apostrophe, so a scraped value can never run as a formula (“formula injection”).
+- **Safe for spreadsheets:** values that start with `=`, `+`, `-` or `@` are prefixed with an apostrophe, so a scraped value can never run as a formula (“formula injection”). Real negative numbers stay as numbers.
+- **CSV and leading zeros:** the file keeps `00123`, but Excel may still show it as `123` when it opens a CSV. Use the Excel export for codes.
 
 ## Saved setups
 - **Per site, on this device:** the data’s location, column names and choices, and the More pages setting are saved for each site, and offered when you return.
 - **Your choice:** untick **Remember this setup** to remove a site’s saved setup.
 
 ## Saving pages and lessons (academic testing)
-- **Extract text:** the visible text of every frame, as Markdown and JSON.
 - **Limits by design:** only content your browser can already access is saved. Kutipat doesn’t get round logins, DRM, encryption or other access controls. Packages published from authoring tools (such as Articulate Storyline or Rise) contain compiled output, not the editable source file. Copyright stays with the content’s owners.
 
 ## Responsible use
 - **Personal data warning:** when collected data includes email addresses or phone numbers, Kutipat reminds you that data protection laws such as GDPR or the PDPA may apply, and to keep only what you need for a lawful purpose.
-- **robots.txt:** before crawling a site, Kutipat reads its `robots.txt` and tells you if it asks automated tools not to visit that section.
+- **robots.txt:** before crawling a site, Kutipat reads its `robots.txt` and tells you if it asks automated tools not to visit that page. Rules are matched as RFC 9309 describes, so the longest matching rule wins. Sitemaps skip such pages unless you choose otherwise, and stop if the site's `robots.txt` gives a server error.
 - **Your responsibility:** only scrape data you’re allowed to use, and follow each site’s terms.
 
 ## Compatibility
@@ -72,7 +74,7 @@
 
 ## Privacy
 - **No tracking:** no analytics, no counters, and no record of the sites you visit.
-- **Nothing leaves your browser:** collected data stays in the side panel until you export it. Kutipat makes no network requests, except reading a site’s own `robots.txt` when you crawl that site.
+- **Nothing leaves your browser:** collected data stays in the side panel until you export it. Kutipat only makes a request to read a site’s own `robots.txt`, to open the pages you ask it to collect, and to download the page files you choose to save.
 - **No remote code:** everything Kutipat runs is in the extension.
 - **Permissions:** see `PRIVACY.md`.
 
@@ -82,8 +84,10 @@
 - **Login and anti-bot pages:** Kutipat reads what your browser shows. It doesn’t log in for you or get around CAPTCHAs or access controls, by design.
 
 ## Files
-- **Extension:** `manifest.json`, `background.js`, `panel.html`, `panel.css` and `panel.js`.
+- **Extension:** `manifest.json`, `background.js`, `panel.html`, `panel.css`, `panel.js`, `tools.js` and `extra.js`.
 - **Page engine:** `engine.js`, injected only into the page you are scraping, only when you use Kutipat.
+- **Rules:** `rules.js`, the number, export and robots.txt rules, kept apart so they can be tested.
+- **Tests:** `node --test tests/*.test.mjs` for the rules, and `python tests/test_panel.py` for the panel in a real browser (needs Playwright).
 - **Excel writer:** `xlsx-lite.js`, which writes `.xlsx` files with no library.
 - **Store listing:** `store/`.
 
@@ -99,6 +103,7 @@ Pick any element to get six selectors, each with how many elements it matches: a
 - **Selectors in a tree:** an **element** makes one row per match; **text**, **link**, **image**, **attribute**, **HTML** and **table** fill its columns; a **link** set to **follow** opens each page it points to, where its own child selectors run, and the results join the row; **pagination** visits the next pages.
 - **Pick** each selector on the page (inside its parent when it has one), **Test** it, and **Preview** the rows before collecting.
 - **Polite by default:** a wait between pages (2 seconds), a page limit (25, up to 500), staying on the same site and following its robots.txt. Collecting happens in a separate window, which closes when it finishes.
+- **No row is lost:** if a linked page cannot be read, its row stays and **Row status** says why. A page that several rows link to is read once.
 - **Export** the rows as Excel, CSV or JSON, with a warning when they look like personal data.
 - **Web Scraper sitemaps** can be imported, and exported sitemaps open in Web Scraper too. Its click and scroll selectors become plain element selectors.
 
